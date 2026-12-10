@@ -21,6 +21,9 @@ python3 -m car_harness.cli doctor
 # 2. Inspect compact UI tree compression on the built-in Mock AAOS head unit
 python3 -m car_harness.cli inspect --backend mock
 
+# ...on a different canvas size (default 1280x720; layout is scaled, not re-authored)
+python3 -m car_harness.cli inspect --backend mock --width 1920 --height 1080
+
 # 3. Run the Stage 5 ablation benchmark (5 presets × 8 AAOS tasks)
 python3 -m car_harness.cli eval
 

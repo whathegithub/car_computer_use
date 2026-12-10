@@ -25,10 +25,15 @@ def _prompt_confirm(risk: RiskAssessment) -> bool:
     return ans in ("y", "yes")
 
 
-def _make_driver(backend: str, serial: str | None) -> ADBDriver | MockAAOSDriver:
+def _make_driver(
+    backend: str,
+    serial: str | None,
+    width: int | None = None,
+    height: int | None = None,
+) -> ADBDriver | MockAAOSDriver:
     if backend == "adb":
         return ADBDriver(serial=serial)
-    return MockAAOSDriver()
+    return MockAAOSDriver(width=width, height=height)
 
 
 def cmd_doctor(_args: argparse.Namespace) -> int:
@@ -49,7 +54,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
-    driver = _make_driver(args.backend, args.serial)
+    driver = _make_driver(args.backend, args.serial, args.width, args.height)
     xml = driver.dump_ui_xml()
     tree = parse_uiautomator_xml(xml)
     print(
@@ -70,7 +75,7 @@ def cmd_eval(_args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    driver = _make_driver(args.backend, args.serial)
+    driver = _make_driver(args.backend, args.serial, args.width, args.height)
     config = HarnessConfig(
         compact_tree=not args.no_compact,
         semantic_diff=not args.no_diff,
@@ -102,7 +107,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     driver = (
         ADBDriver(serial=args.serial, display_id=args.display_id)
         if args.backend == "adb"
-        else MockAAOSDriver()
+        else MockAAOSDriver(width=args.width, height=args.height)
     )
     config = HarnessConfig(
         compact_tree=not args.no_compact,
@@ -134,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ins = sub.add_parser("inspect", help="Dump and compress current UI tree")
     p_ins.add_argument("--backend", choices=["mock", "adb"], default="mock")
     p_ins.add_argument("--serial", default=None)
+    p_ins.add_argument("--width", type=int, default=None, help="Mock canvas width (default 1280)")
+    p_ins.add_argument("--height", type=int, default=None, help="Mock canvas height (default 720)")
     p_ins.set_defaults(func=cmd_inspect)
 
     p_eval = sub.add_parser("eval", help="Run Stage 5 ablation benchmark across 8 AAOS tasks")
@@ -143,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("instruction", help="Natural language driver instruction")
     p_run.add_argument("--backend", choices=["mock", "adb"], default="mock")
     p_run.add_argument("--serial", default=None)
+    p_run.add_argument("--width", type=int, default=None, help="Mock canvas width (default 1280)")
+    p_run.add_argument("--height", type=int, default=None, help="Mock canvas height (default 720)")
     p_run.add_argument("--model", default=None)
     p_run.add_argument("--base-url", default=None)
     p_run.add_argument("--api-key", default=None)
@@ -160,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp.add_argument("--backend", choices=["mock", "adb"], default="mock")
     p_mcp.add_argument("--serial", default=None)
     p_mcp.add_argument("--display-id", type=int, default=None)
+    p_mcp.add_argument("--width", type=int, default=None, help="Mock canvas width (default 1280)")
+    p_mcp.add_argument("--height", type=int, default=None, help="Mock canvas height (default 720)")
     p_mcp.add_argument("--no-compact", action="store_true")
     p_mcp.add_argument("--no-diff", action="store_true")
     p_mcp.add_argument("--no-batch", action="store_true")

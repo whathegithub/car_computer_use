@@ -85,7 +85,6 @@ class ADBDriver:
         self.serial = serial
         self.display_id = display_id
         self.timeout_s = timeout_s
-        self._cached_size: ScreenSize | None = None
 
     def _base_cmd(self) -> list[str]:
         cmd = [self.adb_path]  # type: ignore[list-item]
@@ -136,16 +135,23 @@ class ADBDriver:
         return devices
 
     def screen_size(self) -> ScreenSize:
-        if self._cached_size is not None:
-            return self._cached_size
+        """Query the live display resolution dynamically (adapting to rotation)."""
         out = str(self._run(["shell", "wm", "size"]))
         matches = re.findall(r"(\d+)x(\d+)", out)
         if not matches:
             raise ADBError(f"Unable to parse `wm size` output: {out!r}")
         # Prefer override size if present (last match).
-        w, h = matches[-1]
-        self._cached_size = ScreenSize(int(w), int(h))
-        return self._cached_size
+        w, h = int(matches[-1][0]), int(matches[-1][1])
+
+        # `wm size` reports physical dimensions; check current rotation (90/270 swaps W and H).
+        try:
+            rot_out = str(self._run(["shell", "dumpsys", "input"]))
+            rot_match = re.search(r"SurfaceOrientation:\s*(\d)", rot_out)
+            if rot_match and int(rot_match.group(1)) in (1, 3):
+                w, h = h, w
+        except ADBError:
+            pass
+        return ScreenSize(w, h)
 
     def screencap(self) -> bytes:
         args = ["exec-out", "screencap", "-p"]

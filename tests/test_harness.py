@@ -7,6 +7,8 @@ import io
 import json
 import unittest
 
+from PIL import Image
+
 from car_harness.actions.batch import execute_batch
 from car_harness.actions.zoom import ZoomRegistry
 from car_harness.agent.harness import CarComputerUseHarness, HarnessConfig
@@ -266,3 +268,40 @@ class TestMCPServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestConfigurableMockResolution(unittest.TestCase):
+    """The mock canvas is a 1280x720 design scaled to a configurable size."""
+
+    def test_default_is_design_size(self) -> None:
+        driver = MockAAOSDriver()
+        self.assertEqual((driver.screen_size().width, driver.screen_size().height), (1280, 720))
+
+    def test_custom_size_is_consistent_across_xml_and_screenshot(self) -> None:
+        width, height = 1080, 2400
+        driver = MockAAOSDriver(width=width, height=height)
+        self.assertEqual((driver.screen_size().width, driver.screen_size().height), (width, height))
+
+        png = driver.screencap()
+        image = Image.open(io.BytesIO(png))
+        self.assertEqual(image.size, (width, height))
+
+        xml = driver.dump_ui_xml()
+        self.assertIn(f'bounds="[0,0][{width},{height}]"', xml)
+
+    def test_taps_land_on_scaled_widgets(self) -> None:
+        driver = MockAAOSDriver(width=1080, height=2400)
+        tree = parse_uiautomator_xml(driver.dump_ui_xml())
+        climate = tree.get_by_id("dock_climate")
+        assert climate is not None
+        driver.tap(*climate.center)
+        self.assertEqual(driver.state.screen, "climate")
+
+        seat_heat = parse_uiautomator_xml(driver.dump_ui_xml()).get_by_id("btn_seat_heat")
+        assert seat_heat is not None
+        driver.tap(*seat_heat.center)
+        self.assertEqual(driver.state.seat_heat_driver, 1)
+
+    def test_rejects_absurd_size(self) -> None:
+        with self.assertRaises(ValueError):
+            MockAAOSDriver(width=10, height=10)

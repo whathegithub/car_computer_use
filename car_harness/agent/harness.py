@@ -200,9 +200,14 @@ class CarComputerUseHarness:
         self._last_raw_xml = raw_xml
         tree = parse_uiautomator_xml(raw_xml)
         self._last_tree = tree
+        sz = self.driver.screen_size()
         if self.config.compact_tree:
-            return f"[UI_TREE compact_chars={tree.compact_chars} raw_chars={tree.raw_xml_chars}]\n{tree.render()}"
-        return f"[UI_XML chars={len(raw_xml)}]\n{raw_xml}"
+            return (
+                f"[UI_TREE screen={sz.width}x{sz.height} "
+                f"compact_chars={tree.compact_chars} raw_chars={tree.raw_xml_chars}]\n"
+                f"{tree.render()}"
+            )
+        return f"[UI_XML screen={sz.width}x{sz.height} chars={len(raw_xml)}]\n{raw_xml}"
 
     def _refresh_tree(self) -> CompactTree:
         raw_xml = self.driver.dump_ui_xml()

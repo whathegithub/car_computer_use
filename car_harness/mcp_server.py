@@ -200,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", choices=["mock", "adb"], default="mock")
     parser.add_argument("--serial", default=None, help="ADB device serial (when --backend adb)")
     parser.add_argument("--display-id", type=int, default=None, help="Android display ID (for multi-display AAOS)")
+    parser.add_argument("--width", type=int, default=None, help="Mock canvas width (default 1280)")
+    parser.add_argument("--height", type=int, default=None, help="Mock canvas height (default 720)")
     parser.add_argument("--no-compact", action="store_true")
     parser.add_argument("--no-diff", action="store_true")
     parser.add_argument("--no-batch", action="store_true")
@@ -210,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     driver: DeviceDriver = (
         ADBDriver(serial=args.serial, display_id=args.display_id)
         if args.backend == "adb"
-        else MockAAOSDriver()
+        else MockAAOSDriver(width=args.width, height=args.height)
     )
     config = HarnessConfig(
         compact_tree=not args.no_compact,

@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import time
 import xml.sax.saxutils as saxutils
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -71,21 +71,55 @@ TRACKS = [
 
 
 class MockAAOSDriver:
-    """Realistic 1280x720 AAOS simulator implementing DeviceDriver."""
+    """Realistic AAOS simulator implementing DeviceDriver.
 
-    WIDTH = 1280
-    HEIGHT = 720
+    Widget layout is authored against a 1280x720 design canvas and scaled
+    linearly to ``width`` x ``height``. Both are configurable so the simulator
+    can mimic a different head unit (or a phone) without touching the layout
+    code; ``car_harness.mcp_server --width/--height`` exposes the same knobs.
+    """
 
-    def __init__(self, initial_state: CarState | None = None) -> None:
+    BASE_WIDTH = 1280
+    BASE_HEIGHT = 720
+
+    def __init__(
+        self,
+        initial_state: CarState | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> None:
+        self.width = int(width or self.BASE_WIDTH)
+        self.height = int(height or self.BASE_HEIGHT)
+        if self.width < 100 or self.height < 100:
+            raise ValueError(
+                f"mock screen must be at least 100x100, got {self.width}x{self.height}"
+            )
         self.state = initial_state or CarState()
         self.action_log: list[dict[str, Any]] = []
+
+    # -- design-canvas -> screen coordinate mapping -----------------------
+    def _sx(self, x: int) -> int:
+        return int(round(x * self.width / self.BASE_WIDTH))
+
+    def _sy(self, y: int) -> int:
+        return int(round(y * self.height / self.BASE_HEIGHT))
+
+    def _scale_bounds(self, bounds: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        x1, y1, x2, y2 = bounds
+        sx1, sy1 = self._sx(x1), self._sy(y1)
+        sx2 = max(sx1 + 1, self._sx(x2))
+        sy2 = max(sy1 + 1, self._sy(y2))
+        return (sx1, sy1, sx2, sy2)
+
+    def _scaled(self, widgets: list[_Widget]) -> list[_Widget]:
+        return [replace(w, bounds=self._scale_bounds(w.bounds)) for w in widgets]
 
     def reset(self, state: CarState | None = None) -> None:
         self.state = state or CarState()
         self.action_log.clear()
 
     def screen_size(self) -> ScreenSize:
-        return ScreenSize(self.WIDTH, self.HEIGHT)
+        return ScreenSize(self.width, self.height)
 
     # ------------------------------------------------------------------
     # Widget layout per AAOS screen
@@ -187,7 +221,9 @@ class MockAAOSDriver:
         return w
 
     def _all_widgets(self) -> list[_Widget]:
-        return self._status_bar_widgets() + self._screen_widgets() + self._dock_widgets()
+        return self._scaled(
+            self._status_bar_widgets() + self._screen_widgets() + self._dock_widgets()
+        )
 
     # ------------------------------------------------------------------
     # XML Dump (intentionally includes noisy Android layout nesting!)
@@ -213,31 +249,42 @@ class MockAAOSDriver:
             return f"<node {attrs} />"
 
         status_xml = "\n".join(
-            fmt_node(w, i) for i, w in enumerate(self._status_bar_widgets()) if w.visible_in_xml
+            fmt_node(w, i)
+            for i, w in enumerate(self._scaled(self._status_bar_widgets()))
+            if w.visible_in_xml
         )
         body_xml = "\n".join(
-            fmt_node(w, i) for i, w in enumerate(self._screen_widgets()) if w.visible_in_xml
+            fmt_node(w, i)
+            for i, w in enumerate(self._scaled(self._screen_widgets()))
+            if w.visible_in_xml
         )
         dock_xml = "\n".join(
-            fmt_node(w, i) for i, w in enumerate(self._dock_widgets()) if w.visible_in_xml
+            fmt_node(w, i)
+            for i, w in enumerate(self._scaled(self._dock_widgets()))
+            if w.visible_in_xml
         )
+
+        # Container bounds follow the configured canvas, not the 1280x720 design.
+        w_px, h_px = self.width, self.height
+        status_h = self._sy(60)
+        dock_y = self._sy(620)
 
         # Realistic Android deeply nested boilerplate containers (FrameLayout -> LinearLayout -> ViewGroup)
         return f"""<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
-  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1280,720]">
-    <node index="0" text="" resource-id="android:id/content" class="android.widget.LinearLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1280,720]">
-      <node index="0" text="" resource-id="com.android.systemui:id/status_bar_container" class="android.widget.FrameLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1280,60]">
-        <node index="0" text="" resource-id="" class="android.widget.LinearLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][1280,60]">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][{w_px},{h_px}]">
+    <node index="0" text="" resource-id="android:id/content" class="android.widget.LinearLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][{w_px},{h_px}]">
+      <node index="0" text="" resource-id="com.android.systemui:id/status_bar_container" class="android.widget.FrameLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][{w_px},{status_h}]">
+        <node index="0" text="" resource-id="" class="android.widget.LinearLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,0][{w_px},{status_h}]">
           {status_xml}
         </node>
       </node>
-      <node index="1" text="" resource-id="com.android.car:id/activity_content" class="android.view.ViewGroup" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,60][1280,620]">
-        <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,60][1280,620]">
+      <node index="1" text="" resource-id="com.android.car:id/activity_content" class="android.view.ViewGroup" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,{status_h}][{w_px},{dock_y}]">
+        <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.android.car" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,{status_h}][{w_px},{dock_y}]">
           {body_xml}
         </node>
       </node>
-      <node index="2" text="" resource-id="com.android.systemui:id/bottom_dock" class="android.widget.LinearLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,620][1280,720]">
+      <node index="2" text="" resource-id="com.android.systemui:id/bottom_dock" class="android.widget.LinearLayout" package="com.android.systemui" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[0,{dock_y}][{w_px},{h_px}]">
         {dock_xml}
       </node>
     </node>
@@ -254,13 +301,13 @@ class MockAAOSDriver:
         card = (34, 42, 56) if self.state.dark_mode else (210, 218, 230)
         accent = (56, 139, 253)
 
-        img = Image.new("RGB", (self.WIDTH, self.HEIGHT), bg)
+        img = Image.new("RGB", (self.width, self.height), bg)
         draw = ImageDraw.Draw(img)
 
         # Dock bar background
-        draw.rectangle((0, 620, self.WIDTH, self.HEIGHT), fill=(12, 16, 22))
+        draw.rectangle((0, self._sy(620), self.width, self.height), fill=(12, 16, 22))
         # Status bar background
-        draw.rectangle((0, 0, self.WIDTH, 60), fill=(12, 16, 22))
+        draw.rectangle((0, 0, self.width, self._sy(60)), fill=(12, 16, 22))
 
         for w in self._all_widgets():
             x1, y1, x2, y2 = w.bounds
