@@ -42,6 +42,24 @@ python3 -m car_harness.cli run "Set driver temp to 19C and fan speed to 5" --bac
 python3 -m car_harness.cli run "Navigate to Airport Terminal 2" --backend adb --interactive-confirm
 ```
 
+## Connect to Any External Agent Harness via MCP (Recommended)
+
+You can expose the Stage 1–4 car tools (`car_observe`, `car_tap`, `car_input_text`, `car_swipe`, `car_keyevent`, `car_batch`, `car_zoom` with inline PNG image return) as a **zero-dependency MCP stdio server** so any MCP-compatible outer Agent Harness (**DeepSeek Harness, Antigravity, Claude Code, Cursor, LangGraph**, etc.) can control the head unit directly:
+
+```json
+{
+  "mcpServers": {
+    "car-computer-use": {
+      "command": "python3",
+      "args": ["-m", "car_harness.mcp_server", "--backend", "mock"],
+      "cwd": "/Users/j/Downloads/ai/antigravity/car-computer-use"
+    }
+  }
+}
+```
+
+Switch `--backend mock` to `--backend adb` (and optionally `--serial <device>` / `--display-id <id>`) to control a live AAOS emulator or physical head unit.
+
 ## Connecting an AAOS Emulator (macOS)
 
 1. Install Android Platform Tools (`adb`):

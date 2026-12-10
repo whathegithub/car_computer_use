@@ -19,6 +19,7 @@ dev = [
 
 [project.scripts]
 car-harness = "car_harness.cli:main"
+car-harness-mcp = "car_harness.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["car_harness*"]

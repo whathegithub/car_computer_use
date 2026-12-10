@@ -14,7 +14,7 @@ A 5-stage Python **Android Automotive (AAOS) Computer Use Harness** implementing
 | **Stage 4** | `car_harness/safety/` | `PrefixFreezer` (`prefix.py`) locks system prompt + canonicalized tool schemas for KV-cache prefix reuse; `CarSafetyGate` (`gate.py`) intercepts high-risk automotive actions (vehicle actuation, ADAS, payments/irreversible actions). |
 | **Stage 5** | `car_harness/agent/` & `car_harness/eval/` | Zero-dependency `OpenAICompatibleClient` (`llm.py`), `CarComputerUseHarness` (`harness.py`), 8 diagnostic AAOS tasks (`tasks.py`), and 5-preset ablation benchmark (`benchmark.py`). |
 
-Entry point: `car_harness/cli.py` (`python3 -m car_harness.cli <doctor|inspect|eval|run>`).
+Entry point: `car_harness/cli.py` (`python3 -m car_harness.cli <doctor|inspect|eval|run|mcp>`) and `car_harness/mcp_server.py` (zero-dependency JSON-RPC 2.0 MCP stdio server for external Agent Harnesses).
 
 ## 2. Core Engineering Invariants
 
@@ -43,6 +43,10 @@ python3 -m car_harness.cli inspect --backend adb
 
 # Check local ADB binary and connected AAOS devices
 python3 -m car_harness.cli doctor
+
+# Run as a standard MCP stdio server (for DeepSeek Harness / Antigravity / Claude Code / Cursor)
+python3 -m car_harness.mcp_server --backend mock
+python3 -m car_harness.cli mcp --backend adb
 
 # Run an OpenAI-compatible model against Mock AAOS or live ADB
 OPENAI_API_KEY=... OPENAI_BASE_URL=... OPENAI_MODEL=... \

@@ -10,6 +10,7 @@ from car_harness.agent.llm import OpenAICompatibleClient
 from car_harness.driver.adb import ADBDriver, find_adb_binary
 from car_harness.driver.mock_aaos import MockAAOSDriver
 from car_harness.eval.benchmark import format_ablation_table, run_ablation_benchmark
+from car_harness.mcp_server import CarMCPServer
 from car_harness.perception.tree import parse_uiautomator_xml
 from car_harness.safety.gate import RiskAssessment
 
@@ -97,6 +98,29 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    driver = (
+        ADBDriver(serial=args.serial, display_id=args.display_id)
+        if args.backend == "adb"
+        else MockAAOSDriver()
+    )
+    config = HarnessConfig(
+        compact_tree=not args.no_compact,
+        semantic_diff=not args.no_diff,
+        batch_enabled=not args.no_batch,
+        zoom_enabled=not args.no_zoom,
+        safety_gate=not args.no_safety_gate,
+    )
+    server = CarMCPServer(driver=driver, config=config)
+    print(
+        f"[car-computer-use] MCP stdio server ready (backend={args.backend})",
+        file=sys.stderr,
+        flush=True,
+    )
+    server.serve_stdio()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="car-harness",
@@ -131,6 +155,17 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-prefix-freeze", action="store_true")
     p_run.add_argument("--no-safety-gate", action="store_true")
     p_run.set_defaults(func=cmd_run)
+
+    p_mcp = sub.add_parser("mcp", help="Run as a standard MCP stdio server for external Agent Harnesses")
+    p_mcp.add_argument("--backend", choices=["mock", "adb"], default="mock")
+    p_mcp.add_argument("--serial", default=None)
+    p_mcp.add_argument("--display-id", type=int, default=None)
+    p_mcp.add_argument("--no-compact", action="store_true")
+    p_mcp.add_argument("--no-diff", action="store_true")
+    p_mcp.add_argument("--no-batch", action="store_true")
+    p_mcp.add_argument("--no-zoom", action="store_true")
+    p_mcp.add_argument("--no-safety-gate", action="store_true")
+    p_mcp.set_defaults(func=cmd_mcp)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

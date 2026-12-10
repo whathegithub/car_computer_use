@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import json
 import unittest
 
 from car_harness.actions.batch import execute_batch
@@ -10,6 +13,7 @@ from car_harness.agent.harness import CarComputerUseHarness, HarnessConfig
 from car_harness.agent.llm import ToolCall
 from car_harness.driver.mock_aaos import MockAAOSDriver
 from car_harness.eval.benchmark import run_ablation_benchmark
+from car_harness.mcp_server import CarMCPServer
 from car_harness.perception.diff import compute_semantic_diff
 from car_harness.perception.tree import parse_uiautomator_xml
 from car_harness.safety.gate import CarSafetyGate, RiskCategory
@@ -152,6 +156,112 @@ class TestStage5Benchmark(unittest.TestCase):
         self.assertLess(full.avg_turns, baseline.avg_turns * 0.5)
         # Prefix freezing should yield substantial KV-cache reuse
         self.assertGreater(full.cache_hit_rate, 0.40)
+
+
+class TestMCPServer(unittest.TestCase):
+    def test_mcp_stdio_handshake_tools_zoom_and_safety(self) -> None:
+        driver = MockAAOSDriver()
+        server = CarMCPServer(driver=driver)
+
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "clientInfo": {"name": "test"}},
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "car_observe", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "car_batch",
+                    "arguments": {
+                        "steps": [
+                            {"op": "tap", "id": "dock_nav"},
+                            {"op": "tap", "id": "toggle_avoid_tolls"},
+                        ]
+                    },
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "car_zoom", "arguments": {"id": "map_canvas", "scale": 2.0}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "car_batch",
+                    "arguments": {
+                        "steps": [
+                            {"op": "tap", "id": "dock_vehicle"},
+                            {"op": "tap", "id": "btn_open_trunk"},
+                        ]
+                    },
+                },
+            },
+        ]
+
+        stdin_buf = io.StringIO("\n".join(json.dumps(r) for r in requests) + "\n")
+        stdout_buf = io.StringIO()
+        server.serve_stdio(stdin=stdin_buf, stdout=stdout_buf)
+
+        responses = [json.loads(line) for line in stdout_buf.getvalue().splitlines() if line.strip()]
+        # 6 requests + 1 notification => 6 responses
+        self.assertEqual(len(responses), 6)
+
+        # 1. initialize
+        self.assertEqual(responses[0]["id"], 1)
+        self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "car-computer-use")
+
+        # 2. tools/list
+        tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
+        self.assertEqual(
+            tool_names,
+            {
+                "car_observe",
+                "car_tap",
+                "car_input_text",
+                "car_swipe",
+                "car_keyevent",
+                "car_batch",
+                "car_zoom",
+            },
+        )
+
+        # 3. car_observe
+        obs_text = responses[2]["result"]["content"][0]["text"]
+        self.assertIn("[UI_TREE", obs_text)
+
+        # 4. car_batch -> navigated to nav and toggled avoid_tolls
+        self.assertTrue(driver.state.nav_avoid_tolls)
+        self.assertIn("2/2 steps succeeded", responses[3]["result"]["content"][0]["text"])
+
+        # 5. car_zoom -> returns text metadata AND base64 PNG image block
+        zoom_content = responses[4]["result"]["content"]
+        self.assertEqual(len(zoom_content), 2)
+        self.assertEqual(zoom_content[0]["type"], "text")
+        self.assertEqual(zoom_content[1]["type"], "image")
+        self.assertEqual(zoom_content[1]["mimeType"], "image/png")
+        decoded_png = base64.b64decode(zoom_content[1]["data"])
+        self.assertTrue(decoded_png.startswith(b"\x89PNG"))
+
+        # 6. Safety gate blocks trunk actuation inside car_batch
+        safety_text = responses[5]["result"]["content"][0]["text"]
+        self.assertIn("SAFETY_BLOCKED", safety_text)
+        self.assertFalse(driver.state.trunk_open)
 
 
 if __name__ == "__main__":
